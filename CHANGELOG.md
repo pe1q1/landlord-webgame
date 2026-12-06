@@ -1,5 +1,10 @@
 # Changelog
 
+#### v1.3.3 - 2026-12-06
+
+* Fixed ghost games(lobbies) by adding "d" prefix to player IDs and timouts
+* Added game activity log
+
 #### v1.3.2 - 2026-09-21
 
 * Fixed ghost players and reconnect when full

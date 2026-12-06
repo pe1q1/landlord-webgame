@@ -6,9 +6,28 @@ import json
 import os
 import threading
 import logging
+from logging.handlers import RotatingFileHandler
+import traceback
 
 app = Flask(__name__)
 app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 86400
+
+#logging
+activity_log = logging.getLogger("activity")
+activity_log.setLevel(logging.INFO)
+activity_handl = RotatingFileHandler(
+    "logs/activity.log",
+    maxBytes=5_000_000,  # 5 MB
+    backupCount=1,
+    encoding="utf-8"
+)
+formatter = logging.Formatter(
+    "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+)
+activity_handl.setFormatter(formatter)
+activity_log.addHandler(activity_handl)
+
+
 
 # Load translations
 LANGUAGES = {'en', 'zh'}
@@ -74,6 +93,7 @@ def room(lang, game_id):
 def create_game():
     game_id = str(uuid.uuid4())[:4]
     games[game_id] = Game(game_id)
+    activity_log.info(f"Game {game_id} created")
     return jsonify({'game_id': game_id})
 
 @app.route('/api/join_game', methods=['POST'])
@@ -85,6 +105,7 @@ def join_game():
 
     if game_id not in games:
         translated_msg = translate_error('Game not found', lang)
+        activity_log.warning(f"Player ({player_name}) requested to connect to game {game_id}, game not found")
         return jsonify({'success': False, 'message': translated_msg}), 404
 
     game = games[game_id]
@@ -92,9 +113,12 @@ def join_game():
 
     if not success:
         translated_msg = translate_error(error_msg, lang)
+        activity_log.error(f"Player ({player_name}) failed to connect to game {game_id}")
         return jsonify({'success': False, 'message': translated_msg}), 400
 
     players[player_id] = {'game_id': game_id, 'name': player_name}
+
+    activity_log.info(f"Player {player_id}({player_name}) connected to game {game_id}")
     return jsonify({
         'success': True,
         'player_id': player_id,
@@ -160,20 +184,23 @@ def disconnect():
     if not game_id or not player_id:
         return jsonify({'success': False}), 400
 
-    if game_id not in games:
+    if game_id not in games or player_id not in players:
         return jsonify({'success': False}), 404
 
     game = games[game_id]
     if player_id in game.players:
-        game.players[player_id]['connected'] = False
+        game.disconnect_player(player_id)
 
     if player_id in players:
         del players[player_id]
+
+    activity_log.info(f"Player {player_id} disconnected from game {game_id}")
 
     # Check if all players are disconnected, and delete the game if so
     all_disconnected = all(not player['connected'] for player in game.players.values())
     if all_disconnected:
         del games[game_id]
+        activity_log.info(f"Killed game {game_id}, all players disconnected")
 
     return jsonify({'success': True})
 
@@ -263,24 +290,35 @@ def play_cards():
 
     return jsonify(game.get_state())
 
+
 def player_connection_gc():
     now = time.monotonic()
+    game_timeout = 18000
 
     for game in list(games):
+        if now - games[game].time_created > game_timeout:
+            for player in games[game].players:
+                del players[player]
+                activity_log.warning(f"Player {player} was disconnected, game {game} hard timeout {game_timeout}s")
+            del games[game]
+            activity_log.warning(f"Killed game {game}, hard timeout {game_timeout}s")
+            
+            continue
         heartbeat_list = games[game].last_heartbeat
         for player in heartbeat_list:
             #print(player, heartbeat_list[player])
             if now - heartbeat_list[player] > 9 and games[game].players[player]["connected"]:
                 #print(f"timeout {player}")
-                games[game].players[player]["connected"] = False
+                games[game].disconnect_player(player)
                 del players[player]
+                activity_log.info(f"Player {player} was disconnected from game {game}, timeout")
 
-                    # Check if all players are disconnected, and delete the game if so
+                # Check if all players are disconnected, and delete the game if so
                 all_disconnected = all(not player['connected'] for player in games[game].players.values())
                 if all_disconnected:
                     #print(f"deleting {games[game]}")
                     del games[game]
-                    print(f"[{now} - GC] game {game} killed")
+                    activity_log.info(f"Killed game {game}, all players disconnected")
                     break
             if heartbeat_list[player] > 1789000000 and games[game].players[player]["connected"]:
                 games[game].last_heartbeat[player] = time.monotonic()
@@ -291,6 +329,7 @@ def local_loop():
             player_connection_gc()
         except Exception as e:
             print(e)
+            traceback.print_exc()
 
         time.sleep(3)
 

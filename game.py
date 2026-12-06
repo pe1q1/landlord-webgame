@@ -42,6 +42,7 @@ class Game:
         self.winner = None  # Player ID of winner
         self.round_starter = None  # Player who starts the current round (first play)
         self.last_heartbeat = {}  # player_id -> timestamp of last activity
+        self.time_created = time.monotonic()
 
     def create_deck(self):
         self.deck = []
@@ -312,7 +313,7 @@ class Game:
             # Rejoin as the disconnected player with new id and name
             self.players[player_id] = self.players[disconnected_pid]
             self.players.pop(disconnected_pid)
-            del self.last_heartbeat[disconnected_pid]
+            #del self.last_heartbeat[disconnected_pid]
 
             self.players[player_id]['name'] = player_name
             self.players[player_id]['connected'] = True
@@ -333,6 +334,13 @@ class Game:
         }
         self.last_heartbeat[player_id] = now
         return (True, player_id, None)
+
+    def disconnect_player(self, player_id):
+        #change player id to new placeholder
+        self.players[player_id]['connected'] = False
+        self.players[f"d{player_id}"] = self.players[player_id]
+        self.players.pop(player_id)
+        del self.last_heartbeat[player_id]
 
     def bid_landlord(self, player_id, action):
         """
